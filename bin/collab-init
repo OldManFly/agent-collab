@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# collab-init [dir]  -- set up multi-agent collaboration files in a git project (idempotent, never overwrites)
+set -euo pipefail
+. "$(dirname "$0")/collab-paths"
+T="${COLLAB_TEMPLATES:-$HOME/.local/share/agent-collab/templates}"
+dir=$(cd "${1:-.}" && pwd -P)
+git -C "$dir" rev-parse --show-toplevel >/dev/null 2>&1 || { echo "collab-init: $dir is not a git repository" >&2; exit 2; }
+collab_paths "$dir"
+root=$COLLAB_PROJ
+put() { # put <relpath> <content-source-file-or-empty> [literal]
+  local dst="$root/$1"
+  if [ -e "$dst" ]; then echo "  exists: $1"; return 0; fi
+  mkdir -p "$(dirname "$dst")"
+  if [ -n "$2" ]; then cp "$2" "$dst"; else printf '%s' "$3" > "$dst"; fi
+  echo "  created: $1"
+}
+echo "collab-init: $root"
+put AGENTS.md "$T/AGENTS.md"
+if [ -e "$root/CLAUDE.md" ]; then
+  if grep -qx '@AGENTS.md' "$root/CLAUDE.md"; then echo "  exists: CLAUDE.md (already imports @AGENTS.md)"
+  else echo "  NOTE: CLAUDE.md exists — add a line '@AGENTS.md' to it"; fi
+else put CLAUDE.md "" $'@AGENTS.md\n'; fi
+put collab/TASKS.md "$T/collab/TASKS.md"
+put collab/handoff/TEMPLATE.md "$T/collab/handoff/TEMPLATE.md"
+put .collab/agy-allow.txt "" $'# Extra agy permission grants, one per line.\n# agy commands already run inside its terminal sandbox. A command(...) grant lets that command run\n# OUTSIDE the sandbox (full disk access) - only for tools that cannot run sandboxed, e.g.\n# command(docker compose)\n'
+put .collab/worktree-links.txt "" $'# Untracked build inputs to symlink into new worktrees (paths relative to repo root), e.g.\n# vendor/sdk\n'
+echo "  temp dir: $COLLAB_TMP_PROJ/{collab/out,collab/logs,tmp}"

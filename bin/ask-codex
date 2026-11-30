@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# ask-codex read  <task-id> [-C dir] < prompt.md     # read-only review / analysis
+# ask-codex write <task-id>  -C worktree < prompt.md # edits only inside the worktree (+ temp dir)
+# Answer -> /Volumes/dev_Oldman/claudeTmp/<project>/collab/out/<task>.codex.md (path printed)
+set -euo pipefail
+. "$(dirname "$0")/collab-paths"
+usage() { sed -n '2,4p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+[ $# -ge 2 ] || usage
+mode=$1; task=$2; shift 2; dir=$(pwd -P)
+while [ $# -gt 0 ]; do case $1 in -C) dir=$(cd "$2" && pwd -P); shift 2 ;; *) usage ;; esac; done
+case $mode in
+  read)  sandbox=read-only ;;
+  write) sandbox=workspace-write
+         [ "$dir" != "$(pwd -P)" ] || [ -n "${COLLAB_ALLOW_WRITE_HERE:-}" ] || {
+           echo "ask-codex: write mode needs -C <worktree>" >&2; exit 2; } ;;
+  *) usage ;;
+esac
+[[ $task =~ ^[A-Za-z0-9._-]+$ ]] || { echo "ask-codex: bad task id" >&2; exit 2; }
+collab_paths "$dir"
+out="$COLLAB_TMP_PROJ/collab/out/$task.codex.md"
+log="$COLLAB_TMP_PROJ/collab/logs/$task.codex.$(date +%Y%m%d-%H%M%S).log"
+prompt=$(cat); [ -n "$prompt" ] || { echo "ask-codex: empty prompt" >&2; exit 2; }
+if [ "$mode" = read ]; then rule="Do NOT modify any file."
+else rule="Only edit files under $dir. Temporary files go ONLY under $COLLAB_TMP_PROJ/tmp. Do NOT git commit, push, or touch hardware/serial ports."; fi
+preamble="You are a helper agent in a multi-agent workflow led by Claude. Follow AGENTS.md in this repository.
+Mode: $mode. $rule
+End your answer with a section '## Verification' listing exactly what you ran and the results."
+extra=(); [ "$mode" = write ] && extra=(--add-dir "$COLLAB_TMP_PROJ/tmp")
+rm -f "$out"
+set +e
+printf '%s\n\n%s\n' "$preamble" "$prompt" | TMPDIR="$COLLAB_TMP_PROJ/tmp" \
+  codex exec -s "$sandbox" -C "$dir" ${extra[@]+"${extra[@]}"} --skip-git-repo-check --color never -o "$out" - >"$log" 2>&1
+rc=$?; set -e
+if [ $rc -ne 0 ] || [ ! -s "$out" ]; then echo "ask-codex: failed (exit $rc), see $log" >&2; tail -20 "$log" >&2; exit 1; fi
+echo "$out"

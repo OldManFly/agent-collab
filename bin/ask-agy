@@ -1,0 +1,111 @@
+#!/usr/bin/env bash
+# ask-agy — dispatch one task to Antigravity CLI (agy, Gemini) for the agent-collab workflow.
+#
+#   ask-agy read   <task-id> [-C dir] < prompt.md            # research / analysis / review, no repo writes
+#   ask-agy review <task-id> [-C dir] [--base REF] [< notes]  # code review of `git diff REF` (default: HEAD)
+#   ask-agy write  <task-id>  -C worktree < prompt.md        # may edit files inside the worktree only
+#
+# Permissions are passed per session (--settings, never saved) by agy_policy.py: read any file, read
+# URLs; shell commands run in agy's terminal sandbox (--sandbox, macOS Seatbelt) and can write only the
+# working dir + the project temp dir. Hard denies: git commit/push/reset/rebase, sudo, rm -rf, serial
+# ports / flashing tools, writes to the git dir. read/review modes differ only in instructions.
+# Extra grants per project: <project>/.collab/agy-allow.txt, one per line. NOTE: a command(...) grant
+# also lets that command run OUTSIDE the sandbox — add one only when a tool cannot run sandboxed.
+# Headless agy can end a run with no answer after a denied command: this script then resumes the same
+# conversation (up to 2 times), telling agy which commands were denied.
+# Temp files: /Volumes/dev_Oldman/claudeTmp/<project>/tmp (TMPDIR + writable for agy).
+# Answer -> /Volumes/dev_Oldman/claudeTmp/<project>/collab/out/<task-id>.agy.md, log -> .../collab/logs/.
+set -euo pipefail
+
+kit=${AGENT_COLLAB_KIT:-$HOME/.local/share/agent-collab}
+usage() { sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+[ $# -ge 2 ] || usage
+mode=$1; task=$2; shift 2
+dir=$(pwd -P); base=HEAD
+while [ $# -gt 0 ]; do
+  case $1 in
+    -C) dir=$(cd "$2" && pwd -P); shift 2 ;;
+    --base) base=$2; shift 2 ;;
+    *) usage ;;
+  esac
+done
+[[ $task =~ ^[A-Za-z0-9._-]+$ ]] || { echo "ask-agy: bad task id" >&2; exit 2; }
+case $mode in read|review|write) ;; *) usage ;; esac
+if [ "$mode" = write ] && [ "$dir" = "$(pwd -P)" ] && [ -z "${COLLAB_ALLOW_WRITE_HERE:-}" ]; then
+  echo "ask-agy: write mode needs -C <worktree> (set COLLAB_ALLOW_WRITE_HERE=1 to override)" >&2; exit 2
+fi
+
+. "$(dirname "$0")/collab-paths"
+collab_paths "$dir"
+proj=$COLLAB_PROJ
+out="$COLLAB_TMP_PROJ/collab/out/$task.agy.md"
+log="$COLLAB_TMP_PROJ/collab/logs/$task.agy.$(date +%Y%m%d-%H%M%S).log"
+tmpd=$COLLAB_TMP_PROJ/tmp
+
+settings=$(python3 "$kit/agy_policy.py" settings "$dir" "$proj/.collab/agy-allow.txt" "$tmpd")
+
+if [ -t 0 ]; then prompt=""; else prompt=$(cat); fi
+if [ "$mode" = review ]; then
+  git -C "$dir" rev-parse --verify -q "$base" >/dev/null || { echo "ask-agy: bad --base $base" >&2; exit 2; }
+  stat=$(git -C "$dir" diff --stat "$base" -- . ':(exclude)collab/out' ':(exclude)collab/logs')
+  [ -n "$stat" ] || { echo "ask-agy: no diff against $base in $dir" >&2; exit 2; }
+  prompt="Task $task: independent code review of the change \`git diff $base\` in $dir.
+Changed files:
+$stat
+
+Read the full diff (git --no-pager diff $base) and enough surrounding code to judge it.
+Look for: correctness bugs and regressions, unsafe behaviour (this repo's AGENTS.md safety rules),
+edge cases, and whether the tests really check the behaviour (not just counters or log lines) —
+for each new test, name a plausible wrong implementation that would still pass it.
+Output: findings as \"[severity] path:line — problem — concrete failure scenario\"
+(important / minor / nit), max 10, most severe first; \"no findings\" is acceptable.
+Then one line: APPROVE or REQUEST CHANGES.
+${prompt:+
+Notes from the lead:
+$prompt}"
+fi
+[ -n "$prompt" ] || { echo "ask-agy: empty prompt on stdin" >&2; exit 2; }
+
+case $mode in
+  write) rule="Only edit files under $dir. Do NOT git commit, push, or touch hardware/serial ports." ;;
+  *)     rule="Do NOT modify any file in the repository. Do not write a plan file; answer directly." ;;
+esac
+[ -z "$tmpd" ] || rule="$rule Temporary files go ONLY under $tmpd."
+preamble="You are a helper agent in a multi-agent workflow led by Claude. Follow AGENTS.md in this repository.
+Mode: $mode. $rule
+You may read any file, search the web / fetch URLs, and run shell commands. Shell commands run in a
+sandbox: they can write only under $dir${tmpd:+ and $tmpd}; do NOT ask to run anything outside the
+sandbox (such requests are denied). Denied: git commit/push/reset/rebase, sudo, rm -rf, serial ports and
+flashing tools. If a command is denied or fails because of the sandbox, do not retry it — continue
+with another approach and still give your final answer.
+Cite file paths with line numbers (and datasheet name + page, or URL) for every factual claim.
+End your answer with a short section '## Verification' listing exactly what you ran or read, and what you could not verify."
+
+agymode=accept-edits   # plan mode has fewer tools and tries to write a plan file
+start=$(date +%s)
+set +e
+( cd "$dir" && TMPDIR="$tmpd" agy --sandbox --mode "$agymode" --settings "$settings" -p "$preamble
+
+$prompt" ) >"$out.tmp" 2>"$log"
+rc=$?
+tries=0
+while [ $rc -eq 0 ] && [ ! -s "$out.tmp" ] && [ $tries -lt 2 ]; do
+  tries=$((tries + 1))
+  info=$(python3 "$kit/agy_policy.py" denied "$start")
+  cid=$(printf '%s\n' "$info" | awk '$1=="CID"{print $2; exit}')
+  [ -n "$cid" ] || break
+  denied_cmds=$(printf '%s\n' "$info" | grep -v '^CID ' | sed 's/^/  - /')
+  echo "ask-agy: empty answer, resuming conversation $cid (try $tries); denied:" >>"$log"
+  printf '%s\n' "$denied_cmds" >>"$log"
+  ( cd "$dir" && TMPDIR="$tmpd" agy --sandbox --mode "$agymode" --settings "$settings" --conversation "$cid" -p "These commands were denied by policy in this session and are not available — do not retry them:
+${denied_cmds:-  (unknown)}
+Continue the task with the tools that are allowed and give your complete final answer now, in the required format." ) >"$out.tmp" 2>>"$log"
+  rc=$?
+done
+set -e
+mv "$out.tmp" "$out"
+if [ $rc -ne 0 ] || [ ! -s "$out" ]; then
+  echo "ask-agy: failed (exit $rc), see $log" >&2; tail -20 "$log" >&2; exit 1
+fi
+[ $tries -eq 0 ] || echo "ask-agy: answer obtained after $tries resume(s); denied commands are listed in $log" >&2
+echo "$out"

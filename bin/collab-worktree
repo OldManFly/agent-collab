@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# collab-worktree new <agent> <task-id> [base]  -> ../<repo>-wt/<agent>-<task-id>, branch <agent>/<task-id>
+# collab-worktree rm  <agent> <task-id>         -> remove worktree (branch kept)
+# collab-worktree ls
+set -euo pipefail
+cmd=${1:-ls}
+main=$(git worktree list --porcelain | awk 'NR==1{print $2}')
+base_dir="$(dirname "$main")/$(basename "$main")-wt"
+links="$main/.collab/worktree-links.txt"
+each_link() { [ -f "$links" ] || return 0; while IFS= read -r p; do p=${p%%#*}; p=$(echo "$p" | xargs); [ -n "$p" ] && echo "$p"; done < "$links"; return 0; }
+case $cmd in
+  new) agent=$2; task=$3; base=${4:-HEAD}
+       [[ $agent$task =~ ^[A-Za-z0-9._-]+$ ]] || { echo "bad name" >&2; exit 2; }
+       wt="$base_dir/$agent-$task"; mkdir -p "$base_dir"
+       git -C "$main" worktree add -b "$agent/$task" "$wt" "$base" >&2
+       each_link | while IFS= read -r p; do [ -e "$wt/$p" ] || { mkdir -p "$(dirname "$wt/$p")"; ln -s "$main/$p" "$wt/$p"; }; done
+       echo "$wt" ;;
+  rm)  agent=$2; task=$3; wt="$base_dir/$agent-$task"
+       each_link | while IFS= read -r p; do if [ -L "$wt/$p" ]; then rm "$wt/$p"; fi; done
+       git -C "$main" worktree remove "$wt" ;;
+  ls)  git -C "$main" worktree list ;;
+  *)   sed -n '2,4p' "$0"; exit 2 ;;
+esac
