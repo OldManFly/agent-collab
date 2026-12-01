@@ -4,7 +4,6 @@ A Claude Code skill that lets **Claude lead a small team**: it splits the work, 
 implementation and review tasks to **Codex CLI** and research / cross-review tasks to **Gemini via
 agy (Antigravity CLI)**, then verifies the results itself before committing. You only talk to Claude.
 
-> 繁體中文說明見下方〈中文快速上手〉。
 
 ## What's inside
 
