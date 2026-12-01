@@ -4,7 +4,7 @@
   agy_policy.py settings <workdir> [extra_grants_file] [tmp_dir]   -> --settings JSON
   agy_policy.py denied <since_epoch>  -> "CID <id>" + commands denied in the newest conversation since then
 
-Policy (user decisions 2026-11-30): agy may read any file and read URLs. Shell commands run inside
+Policy: agy may read any file and read URLs. Shell commands run inside
 agy's terminal sandbox (macOS Seatbelt): they can write only the working directory, the temp dir and
 agy's default mounts (/tmp, build caches); ~/.ssh etc. are hidden. There is deliberately NO command(*)
 allow rule: a `command` allow rule also lets a command run OUTSIDE the sandbox, so it would defeat it.

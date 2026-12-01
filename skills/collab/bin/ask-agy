@@ -13,11 +13,14 @@
 # also lets that command run OUTSIDE the sandbox — add one only when a tool cannot run sandboxed.
 # Headless agy can end a run with no answer after a denied command: this script then resumes the same
 # conversation (up to 2 times), telling agy which commands were denied.
-# Temp files: /Volumes/dev_Oldman/claudeTmp/<project>/tmp (TMPDIR + writable for agy).
-# Answer -> /Volumes/dev_Oldman/claudeTmp/<project>/collab/out/<task-id>.agy.md, log -> .../collab/logs/.
+# Temp files: <temp-root>/<project>/tmp (TMPDIR + writable for agy); temp root: see collab-paths.
+# Answer -> <temp-root>/<project>/collab/out/<task-id>.agy.md, log -> .../collab/logs/.
 set -euo pipefail
 
-kit=${AGENT_COLLAB_KIT:-$HOME/.local/share/agent-collab}
+_p=$0; while [ -L "$_p" ]; do _l=$(readlink "$_p"); case $_l in /*) _p=$_l ;; *) _p=$(dirname "$_p")/$_l ;; esac; done
+here=$(cd "$(dirname "$_p")" && pwd -P)
+. "$here/collab-paths"
+policy="$here/../lib/agy_policy.py"
 usage() { sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 [ $# -ge 2 ] || usage
 mode=$1; task=$2; shift 2
@@ -35,14 +38,13 @@ if [ "$mode" = write ] && [ "$dir" = "$(pwd -P)" ] && [ -z "${COLLAB_ALLOW_WRITE
   echo "ask-agy: write mode needs -C <worktree> (set COLLAB_ALLOW_WRITE_HERE=1 to override)" >&2; exit 2
 fi
 
-. "$(dirname "$0")/collab-paths"
 collab_paths "$dir"
 proj=$COLLAB_PROJ
 out="$COLLAB_TMP_PROJ/collab/out/$task.agy.md"
 log="$COLLAB_TMP_PROJ/collab/logs/$task.agy.$(date +%Y%m%d-%H%M%S).log"
 tmpd=$COLLAB_TMP_PROJ/tmp
 
-settings=$(python3 "$kit/agy_policy.py" settings "$dir" "$proj/.collab/agy-allow.txt" "$tmpd")
+settings=$(python3 "$policy" settings "$dir" "$proj/.collab/agy-allow.txt" "$tmpd")
 
 if [ -t 0 ]; then prompt=""; else prompt=$(cat); fi
 if [ "$mode" = review ]; then
@@ -91,7 +93,7 @@ rc=$?
 tries=0
 while [ $rc -eq 0 ] && [ ! -s "$out.tmp" ] && [ $tries -lt 2 ]; do
   tries=$((tries + 1))
-  info=$(python3 "$kit/agy_policy.py" denied "$start")
+  info=$(python3 "$policy" denied "$start")
   cid=$(printf '%s\n' "$info" | awk '$1=="CID"{print $2; exit}')
   [ -n "$cid" ] || break
   denied_cmds=$(printf '%s\n' "$info" | grep -v '^CID ' | sed 's/^/  - /')

@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+# source me: collab_paths <dir>  -> sets COLLAB_PROJ (main checkout), COLLAB_NAME, COLLAB_TMP_PROJ
+#
+# Temp root: $COLLAB_TMP_ROOT if set, else ${XDG_CACHE_HOME:-~/.cache}/agent-collab.
+# If you set COLLAB_TMP_ROOT (e.g. to a folder on an external disk), its parent directory must already
+# exist and be writable — the tools stop with an error instead of silently writing somewhere else.
+collab_paths() {
+  local dir=$1 main root
+  if [ -n "${COLLAB_TMP_ROOT:-}" ]; then
+    if [ ! -d "$(dirname "$COLLAB_TMP_ROOT")" ] || [ ! -w "$(dirname "$COLLAB_TMP_ROOT")" ]; then
+      echo "collab: $(dirname "$COLLAB_TMP_ROOT") (parent of COLLAB_TMP_ROOT) is missing or not writable — refusing to put temp files elsewhere" >&2
+      return 1
+    fi
+  else
+    COLLAB_TMP_ROOT="${XDG_CACHE_HOME:-$HOME/.cache}/agent-collab"
+  fi
+  root=$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null || echo "$dir")
+  main=$(git -C "$dir" worktree list --porcelain 2>/dev/null | awk 'NR==1{print $2}')
+  COLLAB_PROJ=${main:-$root}
+  COLLAB_NAME=$(basename "$COLLAB_PROJ")
+  COLLAB_TMP_PROJ="$COLLAB_TMP_ROOT/$COLLAB_NAME"
+  mkdir -p "$COLLAB_TMP_PROJ/collab/out" "$COLLAB_TMP_PROJ/collab/logs" "$COLLAB_TMP_PROJ/tmp"
+}
+

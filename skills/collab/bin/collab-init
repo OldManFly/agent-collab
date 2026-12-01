@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # collab-init [dir]  -- set up multi-agent collaboration files in a git project (idempotent, never overwrites)
 set -euo pipefail
-. "$(dirname "$0")/collab-paths"
-T="${COLLAB_TEMPLATES:-$HOME/.local/share/agent-collab/templates}"
+_p=$0; while [ -L "$_p" ]; do _l=$(readlink "$_p"); case $_l in /*) _p=$_l ;; *) _p=$(dirname "$_p")/$_l ;; esac; done
+here=$(cd "$(dirname "$_p")" && pwd -P)
+. "$here/collab-paths"
+T="${COLLAB_TEMPLATES:-$here/../templates}"
 dir=$(cd "${1:-.}" && pwd -P)
 git -C "$dir" rev-parse --show-toplevel >/dev/null 2>&1 || { echo "collab-init: $dir is not a git repository" >&2; exit 2; }
 collab_paths "$dir"

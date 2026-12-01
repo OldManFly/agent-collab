@@ -21,7 +21,7 @@ Principles: whoever writes the code does not review it. Helpers never commit, pu
 5. Say what you did not verify. Do not guess register values, pins, or addresses.
 6. End your answer with a `## Verification` section listing what you ran or read and the results.
 7. Review format: `[severity] path:line — problem — concrete failure scenario`, where severity is `important`, `minor`, or `nit`.
-8. **Temporary files go only under `/Volumes/dev_Oldman/claudeTmp/<project-folder-name>/tmp/`.** Never create scratch files inside the repository.
+8. **Temporary files go only under the temp directory named in your task prompt (also exported as `$TMPDIR`).** Never create scratch files inside the repository.
 
 ## Project rules
 
@@ -32,4 +32,4 @@ Principles: whoever writes the code does not review it. Helpers never commit, pu
 <!-- e.g. hardware that must never be touched without the user's approval; destructive commands -->
 
 ### Commits
-<!-- e.g. message style, branch naming; commits never list Claude/AI as author or Co-Authored-By -->
+<!-- e.g. message style, branch naming, whether AI co-author trailers are allowed -->

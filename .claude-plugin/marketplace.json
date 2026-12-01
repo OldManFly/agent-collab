@@ -1,0 +1,14 @@
+{
+  "name": "agent-collab",
+  "owner": {
+    "name": "OldManFly"
+  },
+  "description": "Multi-agent collaboration skill for Claude Code: Claude + Codex CLI + Gemini (agy).",
+  "plugins": [
+    {
+      "name": "agent-collab",
+      "source": "./",
+      "description": "Claude leads a team with Codex CLI and Gemini (agy): dispatch implementation, review and research tasks in sandboxed git worktrees."
+    }
+  ]
+}

@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 # ask-codex read  <task-id> [-C dir] < prompt.md     # read-only review / analysis
 # ask-codex write <task-id>  -C worktree < prompt.md # edits only inside the worktree (+ temp dir)
-# Answer -> /Volumes/dev_Oldman/claudeTmp/<project>/collab/out/<task>.codex.md (path printed)
+# Answer -> <temp-root>/<project>/collab/out/<task>.codex.md (path printed); temp root: see collab-paths
 set -euo pipefail
-. "$(dirname "$0")/collab-paths"
+_p=$0; while [ -L "$_p" ]; do _l=$(readlink "$_p"); case $_l in /*) _p=$_l ;; *) _p=$(dirname "$_p")/$_l ;; esac; done
+here=$(cd "$(dirname "$_p")" && pwd -P)
+. "$here/collab-paths"
 usage() { sed -n '2,4p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 [ $# -ge 2 ] || usage
 mode=$1; task=$2; shift 2; dir=$(pwd -P)
