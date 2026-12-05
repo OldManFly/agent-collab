@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # collab-worktree new <agent> <task-id> [base]  -> ../<repo>-wt/<agent>-<task-id>, branch <agent>/<task-id>
-# collab-worktree rm  <agent> <task-id>         -> remove worktree (branch kept)
+# collab-worktree rm  <agent> <task-id>         -> remove worktree; delete its branch if merged (git branch -d)
 # collab-worktree ls
 set -euo pipefail
 cmd=${1:-ls}
@@ -17,7 +17,9 @@ case $cmd in
        echo "$wt" ;;
   rm)  agent=$2; task=$3; wt="$base_dir/$agent-$task"
        each_link | while IFS= read -r p; do if [ -L "$wt/$p" ]; then rm "$wt/$p"; fi; done
-       git -C "$main" worktree remove "$wt" ;;
+       git -C "$main" worktree remove "$wt"
+       if git -C "$main" branch -d "$agent/$task" >/dev/null 2>&1; then echo "deleted merged branch $agent/$task" >&2
+       else echo "kept branch $agent/$task (not merged into HEAD; delete with git branch -D if unwanted)" >&2; fi ;;
   ls)  git -C "$main" worktree list ;;
   *)   sed -n '2,4p' "$0"; exit 2 ;;
 esac

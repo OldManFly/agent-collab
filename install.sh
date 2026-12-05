@@ -24,7 +24,7 @@ for a in "$@"; do
   esac
 done
 
-tools="ask-codex ask-agy collab-init collab-worktree collab-paths"
+tools="ask-codex ask-agy collab-init collab-worktree collab-status collab-mutate collab-paths"
 unlink_tools() {
   for t in $tools; do
     if [ -L "$bindir/$t" ] && case $(readlink "$bindir/$t") in */skills/collab/bin/$t) true ;; *) false ;; esac
@@ -45,7 +45,7 @@ if [ -e "$dst" ] || [ -L "$dst" ]; then
 fi
 if [ $link -eq 1 ]; then ln -s "$src" "$dst"; echo "skill linked:  $dst -> $src"
 else cp -R "$src" "$dst"; echo "skill copied:  $dst"; fi
-chmod 755 "$dst"/bin/* "$dst"/lib/agy_policy.py
+chmod 755 "$dst"/bin/* "$dst"/lib/*.py
 
 if [ $bin -eq 1 ]; then
   mkdir -p "$bindir"

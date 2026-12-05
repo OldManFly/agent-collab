@@ -11,12 +11,15 @@ agy (Antigravity CLI)**, then verifies the results itself before committing. You
 .claude-plugin/          plugin + marketplace manifest (install via /plugin)
 skills/collab/
   SKILL.md               the workflow Claude follows (roles, task loop, lessons learned)
-  bin/ask-codex          dispatch to Codex: read (read-only sandbox) / write (only inside -C <worktree>)
-  bin/ask-agy            dispatch to agy: read / review (prompt built from git diff) / write
+  bin/ask-codex          dispatch to Codex: read / review (prompt built from git diff) / write (only inside -C <worktree>)
+  bin/ask-agy            dispatch to agy: read / review / write; refuses to run if agy's sandbox is unavailable
   bin/collab-worktree    new / rm / ls — one git worktree per task, symlinks untracked build inputs
+  bin/collab-status      progress: running/finished helper runs, dirty worktrees, open tasks
+  bin/collab-mutate      Claude's own mutation check: apply each spec mutation, run tests, restore
   bin/collab-init        once per project: AGENTS.md, CLAUDE.md, collab/TASKS.md, .collab/* (never overwrites)
   bin/collab-paths       shared helper: project name + temp paths
   lib/agy_policy.py      per-session agy permissions (--settings, nothing saved) + denied-command lookup
+  lib/status.py, lib/mutate.py   backends of collab-status / collab-mutate
   templates/             AGENTS.md, TASKS.md, handoff template
   extras/                optional global temp-file rule
 install.sh               manual installer
@@ -59,8 +62,9 @@ and `collab/TASKS.md`; fill in the "Project rules" section (build/test commands,
 commit rules) and commit them.
 
 Typical loop: Claude adds a task row → creates a worktree → dispatches with `ask-codex write` →
-re-runs tests and its own mutation checks → `ask-agy review` → triages findings → merges, cleans up
-the worktree, and reports back.
+re-runs tests and its own mutation checks (`collab-mutate`) → `ask-agy review` → triages findings →
+merges, cleans up the worktree, and reports back. Ask "where are we?" at any time: Claude runs
+`collab-status`.
 
 ## Temp files
 
@@ -78,13 +82,17 @@ disk and it isn't mounted, the tools stop with an error instead of writing somew
     writes to the git directory.
   - There is deliberately **no `command(*)`** grant: a `command(...)` allow rule lets that command run
     outside the sandbox. Per-project extra grants go in `.collab/agy-allow.txt`.
-  - On Linux, agy's sandbox may silently be unavailable (AppArmor userns restriction) — check before
-    relying on it.
+  - On Linux, agy's sandbox needs unprivileged user namespaces. On Ubuntu with
+    `kernel.apparmor_restrict_unprivileged_userns=1` it is unavailable and agy would silently run
+    unsandboxed, so `ask-agy` refuses to start and tells you the options
+    (`sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0`, or opt in for the session with
+    `COLLAB_AGY_ALLOW_UNSANDBOXED=1`).
 - Helpers never commit or push; Claude reviews and commits. No `--dangerously-*` flags are used.
 
-Tested on macOS (claude 2.1.332, codex-cli 0.172.0, agy 1.5.20): `ask-codex read`, `ask-agy read`,
-agy sandbox read/write rules, `collab-worktree new/rm`. Not yet exercised end to end: `ask-codex write`,
-`ask-agy review`, a full dispatch → review → merge round.
+Tested on macOS (claude 2.1.332, codex-cli 0.172.0, agy 1.5.20) and used on Linux (Ubuntu, codex-cli
+0.172.0, agy 1.5.24) in two research projects: 9 tasks through the full dispatch → mutation check →
+cross-review → merge loop (`ask-codex write/read`, `ask-agy read/review`). New in 0.2 and tested only in
+a scratch repo so far: `ask-codex review`, `collab-status`, `collab-mutate`.
 
 ## License
 
@@ -103,7 +111,10 @@ Gemini（agy），自己驗收後再 commit。
 2. 需要：`git`、`python3`，以及已登入的 `codex` 和／或 `agy`。
 3. 在 git 專案裡對 Claude 說「叫 codex 實作 X，再叫 agy review」之類的話即可。第一次會跑
    `collab-init` 建立 `AGENTS.md` 等檔案，請補上「Project rules」並 commit。
-4. 暫存檔放在 `~/.cache/agent-collab/<專案名>/`，可用環境變數 `COLLAB_TMP_ROOT` 改（例如外接碟；
+4. 隨時問「現在到哪裡了？」，Claude 會用 `collab-status` 回報進度。
+5. Linux 上若 agy 的 sandbox 無法使用（AppArmor 限制 user namespace），`ask-agy` 會拒絕執行並說明
+   解法，由你決定。
+6. 暫存檔放在 `~/.cache/agent-collab/<專案名>/`，可用環境變數 `COLLAB_TMP_ROOT` 改（例如外接碟；
    沒掛載時工具會直接報錯停止）。
 
 授權：MIT，見 [LICENSE](LICENSE)。

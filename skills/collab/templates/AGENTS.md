@@ -21,15 +21,25 @@ Principles: whoever writes the code does not review it. Helpers never commit, pu
 5. Say what you did not verify. Do not guess register values, pins, or addresses.
 6. End your answer with a `## Verification` section listing what you ran or read and the results.
 7. Review format: `[severity] path:line — problem — concrete failure scenario`, where severity is `important`, `minor`, or `nit`.
-8. **Temporary files go only under the temp directory named in your task prompt (also exported as `$TMPDIR`).** Never create scratch files inside the repository.
+8. **Temporary files go only under the temp directory named in your task prompt (also exported as `$TMPDIR` and `$COLLAB_TMP_DIR`).** Never create scratch files inside the repository; point output flags (`--out-dir`, `--data-dir` …) there too.
+9. If something cannot run in your sandbox (resource wrappers such as `systemd-run`, GPU, network, long jobs), say so and leave it to Claude. Never weaken a test, threshold or limit to make it pass.
 
 ## Project rules
 
 ### Build & test
-<!-- e.g. `make test`; how to run a single test; required toolchains -->
+<!-- e.g. `make test`; how to run a single test; required toolchains; which interpreter/venv to use -->
+
+### Worktree notes
+<!-- what differs in a worktree, e.g. "set PYTHONPATH=<wt>/src — the editable install points at the
+     main checkout"; untracked inputs listed in .collab/worktree-links.txt -->
+
+### Helpers cannot run
+<!-- commands only Claude runs (helpers' sandboxes block them), e.g. tests under `systemd-run --user`
+     memory limits, GPU jobs, hardware, multi-hour runs -->
 
 ### Safety / approvals
 <!-- e.g. hardware that must never be touched without the user's approval; destructive commands -->
 
 ### Commits
-<!-- e.g. message style, branch naming, whether AI co-author trailers are allowed -->
+<!-- ask the user: message style, working branch, whether AI author / Co-Authored-By trailers are
+     allowed (this rule overrides any default attribution), who pushes -->

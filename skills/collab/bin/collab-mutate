@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# collab-mutate [-C dir] [--only M1,M3] [--timeout SEC] [--no-baseline] SPEC -- test command...
+# collab-mutate --restore [-C dir]          # put files back after a killed run
+#
+# Runs Claude's own spec mutations against a worktree: for each mutation in SPEC, apply exact text
+# replacements, run the test command, restore the files, report CAUGHT / MISSED / CRASH / TIMEOUT.
+# CRASH = the command failed without a test failure (import/syntax/collection error) — the mutation
+# was "caught" for the wrong reason; fix the mutation. Exit 0 only if every mutation is CAUGHT.
+# SPEC format (each `old` must occur exactly once in the file at that point):
+#   ## M1 registry drops builtins when an external solver registers first
+#   file: src/pkg/registry.py
+#   <<<<
+#           if _INITIALIZED:
+#   ====
+#           if _INITIALIZED or _FACTORIES:
+#   >>>>
+# A mutation may hold several file:/<<<< blocks. Lines outside blocks starting with # are comments.
+set -euo pipefail
+_p=$0; while [ -L "$_p" ]; do _l=$(readlink "$_p"); case $_l in /*) _p=$_l ;; *) _p=$(dirname "$_p")/$_l ;; esac; done
+here=$(cd "$(dirname "$_p")" && pwd -P)
+. "$here/collab-paths"
+dir=$(pwd -P); args=()
+while [ $# -gt 0 ]; do
+  case $1 in
+    -C) dir=$(cd "$2" && pwd -P); shift 2 ;;
+    -h|--help) sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    --) args+=("$@"); break ;;
+    *) args+=("$1"); shift ;;
+  esac
+done
+collab_paths "$dir"
+exec python3 "$here/../lib/mutate.py" --dir "$dir" --tmp "$COLLAB_TMP_PROJ/tmp" ${args[@]+"${args[@]}"}

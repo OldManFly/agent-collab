@@ -27,3 +27,7 @@ put collab/handoff/TEMPLATE.md "$T/collab/handoff/TEMPLATE.md"
 put .collab/agy-allow.txt "" $'# Extra agy permission grants, one per line.\n# agy commands already run inside its terminal sandbox. A command(...) grant lets that command run\n# OUTSIDE the sandbox (full disk access) - only for tools that cannot run sandboxed, e.g.\n# command(docker compose)\n'
 put .collab/worktree-links.txt "" $'# Untracked build inputs to symlink into new worktrees (paths relative to repo root), e.g.\n# vendor/sdk\n'
 echo "  temp dir: $COLLAB_TMP_PROJ/{collab/out,collab/logs,tmp}"
+for d in collab/out collab/logs; do   # layout of kit versions before 0.2 (answers inside the repo)
+  [ -d "$root/$d" ] && echo "  NOTE: legacy $d/ in the repo — new answers go to the temp dir above; old files can stay (keep them gitignored)"
+done
+grep -qs 'Helpers cannot run' "$root/AGENTS.md" || echo "  NOTE: AGENTS.md has no 'Helpers cannot run' section — consider adding it (see the template)"

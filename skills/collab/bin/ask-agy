@@ -13,15 +13,18 @@
 # also lets that command run OUTSIDE the sandbox — add one only when a tool cannot run sandboxed.
 # Headless agy can end a run with no answer after a denied command: this script then resumes the same
 # conversation (up to 2 times), telling agy which commands were denied.
+# Linux: agy's sandbox needs unprivileged user namespaces. If AppArmor blocks them
+# (kernel.apparmor_restrict_unprivileged_userns=1) agy silently runs UNSANDBOXED, so this script
+# refuses to start (exit 3) unless COLLAB_AGY_ALLOW_UNSANDBOXED=1 — only the user should set that.
 # Temp files: <temp-root>/<project>/tmp (TMPDIR + writable for agy); temp root: see collab-paths.
-# Answer -> <temp-root>/<project>/collab/out/<task-id>.agy.md, log -> .../collab/logs/.
+# Answer -> <temp-root>/<project>/collab/out/<task-id>.agy.md; log + full prompt -> .../collab/logs/.
 set -euo pipefail
 
 _p=$0; while [ -L "$_p" ]; do _l=$(readlink "$_p"); case $_l in /*) _p=$_l ;; *) _p=$(dirname "$_p")/$_l ;; esac; done
 here=$(cd "$(dirname "$_p")" && pwd -P)
 . "$here/collab-paths"
 policy="$here/../lib/agy_policy.py"
-usage() { sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+usage() { sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 [ $# -ge 2 ] || usage
 mode=$1; task=$2; shift 2
 dir=$(pwd -P); base=HEAD
@@ -38,41 +41,47 @@ if [ "$mode" = write ] && [ "$dir" = "$(pwd -P)" ] && [ -z "${COLLAB_ALLOW_WRITE
   echo "ask-agy: write mode needs -C <worktree> (set COLLAB_ALLOW_WRITE_HERE=1 to override)" >&2; exit 2
 fi
 
+# agy's terminal sandbox on Linux needs unprivileged user namespaces (see header).
+sandbox_check() {
+  local f=/proc/sys/kernel/apparmor_restrict_unprivileged_userns bin
+  [ "$(uname -s)" = Linux ] && [ -r "$f" ] && [ "$(cat "$f")" = 1 ] || return 0
+  bin=$(readlink -f "$(command -v agy)" 2>/dev/null || command -v agy)
+  grep -rqsF "$bin" /etc/apparmor.d 2>/dev/null && return 0     # a profile grants agy userns
+  if [ -n "${COLLAB_AGY_ALLOW_UNSANDBOXED:-}" ]; then
+    echo "ask-agy: WARNING: agy runs WITHOUT its terminal sandbox (COLLAB_AGY_ALLOW_UNSANDBOXED is set)" >&2; return 0
+  fi
+  cat >&2 <<MSG
+ask-agy: refusing to run — agy's terminal sandbox is unavailable on this machine:
+  kernel.apparmor_restrict_unprivileged_userns = 1 (AppArmor blocks unprivileged user namespaces),
+  so agy would run shell commands UNSANDBOXED (only the deny rules would still apply).
+Ask the user to choose one:
+  a) allow user namespaces (system-wide, until reboot):
+       sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+     (permanent: put that setting in /etc/sysctl.d/60-userns.conf)
+  b) accept running agy unsandboxed for this session: export COLLAB_AGY_ALLOW_UNSANDBOXED=1
+MSG
+  exit 3
+}
+sandbox_check
+
 collab_paths "$dir"
 proj=$COLLAB_PROJ
 out="$COLLAB_TMP_PROJ/collab/out/$task.agy.md"
 log="$COLLAB_TMP_PROJ/collab/logs/$task.agy.$(date +%Y%m%d-%H%M%S).log"
 tmpd=$COLLAB_TMP_PROJ/tmp
+agylogs=~/.gemini/antigravity-cli/log
 
 settings=$(python3 "$policy" settings "$dir" "$proj/.collab/agy-allow.txt" "$tmpd")
 
 if [ -t 0 ]; then prompt=""; else prompt=$(cat); fi
-if [ "$mode" = review ]; then
-  git -C "$dir" rev-parse --verify -q "$base" >/dev/null || { echo "ask-agy: bad --base $base" >&2; exit 2; }
-  stat=$(git -C "$dir" diff --stat "$base" -- . ':(exclude)collab/out' ':(exclude)collab/logs')
-  [ -n "$stat" ] || { echo "ask-agy: no diff against $base in $dir" >&2; exit 2; }
-  prompt="Task $task: independent code review of the change \`git diff $base\` in $dir.
-Changed files:
-$stat
-
-Read the full diff (git --no-pager diff $base) and enough surrounding code to judge it.
-Look for: correctness bugs and regressions, unsafe behaviour (this repo's AGENTS.md safety rules),
-edge cases, and whether the tests really check the behaviour (not just counters or log lines) —
-for each new test, name a plausible wrong implementation that would still pass it.
-Output: findings as \"[severity] path:line — problem — concrete failure scenario\"
-(important / minor / nit), max 10, most severe first; \"no findings\" is acceptable.
-Then one line: APPROVE or REQUEST CHANGES.
-${prompt:+
-Notes from the lead:
-$prompt}"
-fi
+if [ "$mode" = review ]; then prompt=$(collab_review_prompt "$task" "$dir" "$base" "$prompt") || exit 2; fi
 [ -n "$prompt" ] || { echo "ask-agy: empty prompt on stdin" >&2; exit 2; }
 
 case $mode in
   write) rule="Only edit files under $dir. Do NOT git commit, push, or touch hardware/serial ports." ;;
   *)     rule="Do NOT modify any file in the repository. Do not write a plan file; answer directly." ;;
 esac
-[ -z "$tmpd" ] || rule="$rule Temporary files go ONLY under $tmpd."
+[ -z "$tmpd" ] || rule="$rule Temporary files go ONLY under $tmpd (exported as \$TMPDIR and \$COLLAB_TMP_DIR)."
 preamble="You are a helper agent in a multi-agent workflow led by Claude. Follow AGENTS.md in this repository.
 Mode: $mode. $rule
 You may read any file, search the web / fetch URLs, and run shell commands. Shell commands run in a
@@ -85,10 +94,16 @@ End your answer with a short section '## Verification' listing exactly what you 
 
 agymode=accept-edits   # plan mode has fewer tools and tries to write a plan file
 start=$(date +%s)
+printf '%s\n\n%s\n' "$preamble" "$prompt" > "${log%.log}.prompt.md"
+marker="$COLLAB_TMP_PROJ/collab/runs/.agy-start.$$"; mkdir -p "$(dirname "$marker")"; : > "$marker"
+collab_run_begin agy "$task" "$mode" "$dir" "$log" "$out"
+trap 'rc_=$?; rm -f "$marker"; collab_run_end $rc_' EXIT
+{ echo "ask-agy $mode $task  dir=$dir  start=$(date '+%F %T')"; echo "prompt: ${log%.log}.prompt.md"
+  echo "settings: $settings"; echo "(agy writes little to stderr; its own log: $agylogs)"; } >"$log"
 set +e
-( cd "$dir" && TMPDIR="$tmpd" agy --sandbox --mode "$agymode" --settings "$settings" -p "$preamble
+( cd "$dir" && TMPDIR="$tmpd" COLLAB_TMP_DIR="$tmpd" agy --sandbox --mode "$agymode" --settings "$settings" -p "$preamble
 
-$prompt" ) >"$out.tmp" 2>"$log"
+$prompt" ) >"$out.tmp" 2>>"$log"
 rc=$?
 tries=0
 while [ $rc -eq 0 ] && [ ! -s "$out.tmp" ] && [ $tries -lt 2 ]; do
@@ -99,13 +114,21 @@ while [ $rc -eq 0 ] && [ ! -s "$out.tmp" ] && [ $tries -lt 2 ]; do
   denied_cmds=$(printf '%s\n' "$info" | grep -v '^CID ' | sed 's/^/  - /')
   echo "ask-agy: empty answer, resuming conversation $cid (try $tries); denied:" >>"$log"
   printf '%s\n' "$denied_cmds" >>"$log"
-  ( cd "$dir" && TMPDIR="$tmpd" agy --sandbox --mode "$agymode" --settings "$settings" --conversation "$cid" -p "These commands were denied by policy in this session and are not available — do not retry them:
+  ( cd "$dir" && TMPDIR="$tmpd" COLLAB_TMP_DIR="$tmpd" agy --sandbox --mode "$agymode" --settings "$settings" --conversation "$cid" -p "These commands were denied by policy in this session and are not available — do not retry them:
 ${denied_cmds:-  (unknown)}
 Continue the task with the tools that are allowed and give your complete final answer now, in the required format." ) >"$out.tmp" 2>>"$log"
   rc=$?
 done
 set -e
 mv "$out.tmp" "$out"
+cid=$(python3 "$policy" denied "$start" 2>/dev/null | awk '$1=="CID"{print $2; exit}' || true)
+echo "end=$(date '+%F %T') rc=$rc resumes=$tries conversation=${cid:-?}" >>"$log"
+for f in "$agylogs"/cli-*.log; do   # did agy actually get its sandbox?
+  [ -f "$f" ] && [ "$f" -nt "$marker" ] || continue
+  if grep -q 'Terminal sandbox unavailable' "$f"; then
+    echo "ask-agy: WARNING: agy reported 'Terminal sandbox unavailable' — it ran UNSANDBOXED (see $f)" | tee -a "$log" >&2; break
+  fi
+done
 if [ $rc -ne 0 ] || [ ! -s "$out" ]; then
   echo "ask-agy: failed (exit $rc), see $log" >&2; tail -20 "$log" >&2; exit 1
 fi

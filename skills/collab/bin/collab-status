@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# collab-status [dir]   -- what the helpers are doing: running/finished ask-codex / ask-agy runs
+#                          (elapsed, last log line, answer path), worktrees with uncommitted changes,
+#                          and open rows of collab/TASKS.md. Use it when the user asks for progress
+#                          and after a context compaction to recover the state.
+set -euo pipefail
+_p=$0; while [ -L "$_p" ]; do _l=$(readlink "$_p"); case $_l in /*) _p=$_l ;; *) _p=$(dirname "$_p")/$_l ;; esac; done
+here=$(cd "$(dirname "$_p")" && pwd -P)
+. "$here/collab-paths"
+case ${1:-} in -h|--help) sed -n '2,5p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;; esac
+dir=$(cd "${1:-.}" && pwd -P)
+collab_paths "$dir"
+exec python3 "$here/../lib/status.py" "$COLLAB_PROJ" "$COLLAB_TMP_PROJ"

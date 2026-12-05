@@ -1,17 +1,23 @@
 #!/usr/bin/env bash
-# ask-codex read  <task-id> [-C dir] < prompt.md     # read-only review / analysis
-# ask-codex write <task-id>  -C worktree < prompt.md # edits only inside the worktree (+ temp dir)
-# Answer -> <temp-root>/<project>/collab/out/<task>.codex.md (path printed); temp root: see collab-paths
+# ask-codex read   <task-id> [-C dir] < prompt.md               # read-only analysis
+# ask-codex review <task-id> [-C dir] [--base REF] [< notes]    # read-only review of `git diff REF` (default HEAD)
+# ask-codex write  <task-id>  -C worktree < prompt.md           # edits only inside the worktree (+ temp dir)
+# Answer -> <temp>/collab/out/<task>.codex.md (path printed); log + full prompt -> <temp>/collab/logs/.
+# Progress of running helpers: collab-status. Temp root: see collab-paths.
 set -euo pipefail
 _p=$0; while [ -L "$_p" ]; do _l=$(readlink "$_p"); case $_l in /*) _p=$_l ;; *) _p=$(dirname "$_p")/$_l ;; esac; done
 here=$(cd "$(dirname "$_p")" && pwd -P)
 . "$here/collab-paths"
-usage() { sed -n '2,4p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+usage() { sed -n '2,6p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 [ $# -ge 2 ] || usage
-mode=$1; task=$2; shift 2; dir=$(pwd -P)
-while [ $# -gt 0 ]; do case $1 in -C) dir=$(cd "$2" && pwd -P); shift 2 ;; *) usage ;; esac; done
+mode=$1; task=$2; shift 2; dir=$(pwd -P); base=HEAD
+while [ $# -gt 0 ]; do case $1 in
+  -C) dir=$(cd "$2" && pwd -P); shift 2 ;;
+  --base) base=$2; shift 2 ;;
+  *) usage ;;
+esac; done
 case $mode in
-  read)  sandbox=read-only ;;
+  read|review) sandbox=read-only ;;
   write) sandbox=workspace-write
          [ "$dir" != "$(pwd -P)" ] || [ -n "${COLLAB_ALLOW_WRITE_HERE:-}" ] || {
            echo "ask-codex: write mode needs -C <worktree>" >&2; exit 2; } ;;
@@ -19,19 +25,28 @@ case $mode in
 esac
 [[ $task =~ ^[A-Za-z0-9._-]+$ ]] || { echo "ask-codex: bad task id" >&2; exit 2; }
 collab_paths "$dir"
+tmpd="$COLLAB_TMP_PROJ/tmp"
 out="$COLLAB_TMP_PROJ/collab/out/$task.codex.md"
 log="$COLLAB_TMP_PROJ/collab/logs/$task.codex.$(date +%Y%m%d-%H%M%S).log"
-prompt=$(cat); [ -n "$prompt" ] || { echo "ask-codex: empty prompt" >&2; exit 2; }
-if [ "$mode" = read ]; then rule="Do NOT modify any file."
-else rule="Only edit files under $dir. Temporary files go ONLY under $COLLAB_TMP_PROJ/tmp. Do NOT git commit, push, or touch hardware/serial ports."; fi
+if [ -t 0 ]; then prompt=""; else prompt=$(cat); fi
+if [ "$mode" = review ]; then prompt=$(collab_review_prompt "$task" "$dir" "$base" "$prompt") || exit 2; fi
+[ -n "$prompt" ] || { echo "ask-codex: empty prompt" >&2; exit 2; }
+if [ "$mode" = write ]; then rule="Only edit files under $dir. Do NOT git commit, push, or touch hardware/serial ports."
+else rule="Do NOT modify any file."; fi
 preamble="You are a helper agent in a multi-agent workflow led by Claude. Follow AGENTS.md in this repository.
-Mode: $mode. $rule
+Mode: $mode. $rule Temporary files go ONLY under $tmpd (exported as \$TMPDIR and \$COLLAB_TMP_DIR).
+If something cannot run in your sandbox (e.g. systemd-run, GPU, network, long jobs), say so in your answer
+and leave it to Claude — do not weaken a test or a limit to make it pass.
 End your answer with a section '## Verification' listing exactly what you ran and the results."
-extra=(); [ "$mode" = write ] && extra=(--add-dir "$COLLAB_TMP_PROJ/tmp")
+extra=(); [ "$mode" = write ] && extra=(--add-dir "$tmpd")
+printf '%s\n\n%s\n' "$preamble" "$prompt" > "${log%.log}.prompt.md"
+collab_run_begin codex "$task" "$mode" "$dir" "$log" "$out"
+trap 'collab_run_end $?' EXIT
 rm -f "$out"
 set +e
-printf '%s\n\n%s\n' "$preamble" "$prompt" | TMPDIR="$COLLAB_TMP_PROJ/tmp" \
-  codex exec -s "$sandbox" -C "$dir" ${extra[@]+"${extra[@]}"} --skip-git-repo-check --color never -o "$out" - >"$log" 2>&1
+TMPDIR="$tmpd" COLLAB_TMP_DIR="$tmpd" \
+  codex exec -s "$sandbox" -C "$dir" ${extra[@]+"${extra[@]}"} --skip-git-repo-check --color never -o "$out" - \
+  < "${log%.log}.prompt.md" >"$log" 2>&1
 rc=$?; set -e
 if [ $rc -ne 0 ] || [ ! -s "$out" ]; then echo "ask-codex: failed (exit $rc), see $log" >&2; tail -20 "$log" >&2; exit 1; fi
 echo "$out"

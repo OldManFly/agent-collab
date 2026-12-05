@@ -22,3 +22,49 @@ collab_paths() {
   mkdir -p "$COLLAB_TMP_PROJ/collab/out" "$COLLAB_TMP_PROJ/collab/logs" "$COLLAB_TMP_PROJ/tmp"
 }
 
+
+# --- run records (read by collab-status) -------------------------------------------------------
+# collab_run_begin <agent> <task> <mode> <dir> <log> <out>; then: trap 'collab_run_end $?' EXIT
+collab_run_begin() {
+  COLLAB_RUN="$COLLAB_TMP_PROJ/collab/runs/$2.$1"
+  mkdir -p "$COLLAB_TMP_PROJ/collab/runs"
+  printf 'agent=%s\ntask=%s\nmode=%s\ndir=%s\nlog=%s\nout=%s\npid=%s\nstart=%s\n' \
+    "$1" "$2" "$3" "$4" "$5" "$6" "$$" "$(date +%s)" > "$COLLAB_RUN"
+}
+collab_run_end() { [ -z "${COLLAB_RUN:-}" ] || printf 'end=%s\nrc=%s\n' "$(date +%s)" "$1" >> "$COLLAB_RUN"; }
+
+# --- review prompt shared by ask-codex / ask-agy review -----------------------------------------
+# collab_review_prompt <task> <dir> <base> [notes]  -> prompt on stdout, exit 2 if nothing to review.
+# Untracked new files are not in `git diff`: in a linked worktree they are marked intent-to-add
+# (git add -N, index only) so the diff is complete; in the main checkout they are only listed.
+collab_review_prompt() {
+  local task=$1 dir=$2 base=$3 notes=${4:-} untracked stat listed=""
+  git -C "$dir" rev-parse --verify -q "$base" >/dev/null || { echo "collab: bad --base $base" >&2; return 2; }
+  untracked=$(git -C "$dir" ls-files --others --exclude-standard -- . ':(exclude)collab/out' ':(exclude)collab/logs')
+  if [ -n "$untracked" ]; then
+    if [ "$(git -C "$dir" rev-parse --absolute-git-dir)" != "$(git -C "$dir" rev-parse --path-format=absolute --git-common-dir)" ]; then
+      printf '%s\n' "$untracked" | (cd "$dir" && tr '\n' '\0' | xargs -0 git add -N --)
+      echo "collab: marked untracked files intent-to-add in $dir:" >&2; printf '%s\n' "$untracked" | sed 's/^/  /' >&2
+    else
+      listed="
+New untracked files (NOT in git diff — read each one in full):
+$(printf '%s\n' "$untracked" | sed 's/^/  /')"
+    fi
+  fi
+  stat=$(git -C "$dir" diff --stat "$base" -- . ':(exclude)collab/out' ':(exclude)collab/logs')
+  [ -n "$stat$listed" ] || { echo "collab: no diff against $base in $dir" >&2; return 2; }
+  cat <<P
+Task $task: independent code review of the change \`git diff $base\` in $dir.
+Changed files:
+${stat:-  (no changes to tracked files)}$listed
+
+Read the full diff (git --no-pager diff $base) and enough surrounding code to judge it.
+Look for: correctness bugs and regressions, unsafe behaviour (this repo's AGENTS.md safety rules),
+edge cases, and whether the tests really check the behaviour (not just counters or log lines) —
+for each new test, name a plausible wrong implementation that would still pass it.
+Output: findings as "[severity] path:line — problem — concrete failure scenario"
+(important / minor / nit), max 10, most severe first; "no findings" is acceptable.
+Then one line: APPROVE or REQUEST CHANGES.
+P
+  [ -z "$notes" ] || printf '\nNotes from the lead:\n%s\n' "$notes"
+}
