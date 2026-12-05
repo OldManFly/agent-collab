@@ -97,24 +97,3 @@ a scratch repo so far: `ask-codex review`, `collab-status`, `collab-mutate`.
 ## License
 
 [MIT](LICENSE)
-
----
-
-## 中文快速上手
-
-讓 Claude 當隊長：你只跟 Claude 講話，它把任務拆開，實作／review 派給 Codex，研究／交叉審查派給
-Gemini（agy），自己驗收後再 commit。
-
-1. 安裝（二選一）
-   - Claude Code 內：`/plugin marketplace add OldManFly/agent-collab`，再 `/plugin install agent-collab@agent-collab`
-   - 或 clone 後執行 `./install.sh`（`--link` 用 symlink，之後 `git pull` 即更新）
-2. 需要：`git`、`python3`，以及已登入的 `codex` 和／或 `agy`。
-3. 在 git 專案裡對 Claude 說「叫 codex 實作 X，再叫 agy review」之類的話即可。第一次會跑
-   `collab-init` 建立 `AGENTS.md` 等檔案，請補上「Project rules」並 commit。
-4. 隨時問「現在到哪裡了？」，Claude 會用 `collab-status` 回報進度。
-5. Linux 上若 agy 的 sandbox 無法使用（AppArmor 限制 user namespace），`ask-agy` 會拒絕執行並說明
-   解法，由你決定。
-6. 暫存檔放在 `~/.cache/agent-collab/<專案名>/`，可用環境變數 `COLLAB_TMP_ROOT` 改（例如外接碟；
-   沒掛載時工具會直接報錯停止）。
-
-授權：MIT，見 [LICENSE](LICENSE)。
