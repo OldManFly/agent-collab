@@ -2,24 +2,59 @@
 # collab-worktree new <agent> <task-id> [base]  -> ../<repo>-wt/<agent>-<task-id>, branch <agent>/<task-id>
 # collab-worktree rm  <agent> <task-id>         -> remove worktree; delete its branch if merged (git branch -d)
 # collab-worktree ls
+# Paths in .collab/worktree-links.txt are symlinked from the main checkout into new worktrees and
+# listed in the repo's info/exclude (shared by all worktrees), so `git status` / `git add -A` in a
+# worktree never pick the symlinks up.
 set -euo pipefail
+_p=$0; while [ -L "$_p" ]; do _l=$(readlink "$_p"); case $_l in /*) _p=$_l ;; *) _p=$(dirname "$_p")/$_l ;; esac; done
+here=$(cd "$(dirname "$_p")" && pwd -P)
+. "$here/collab-paths"
 cmd=${1:-ls}
 main=$(git worktree list --porcelain | awk 'NR==1{print $2}')
 base_dir="$(dirname "$main")/$(basename "$main")-wt"
-links="$main/.collab/worktree-links.txt"
-each_link() { [ -f "$links" ] || return 0; while IFS= read -r p; do p=${p%%#*}; p=$(echo "$p" | xargs); [ -n "$p" ] && echo "$p"; done < "$links"; return 0; }
+begin="# >>> agent-collab worktree links (collab-worktree) >>>"
+end="# <<< agent-collab worktree links <<<"
+
+exclude_links() { # <path>... : keep them in info/exclude as anchored patterns, inside our marked block
+  local ex cur p
+  ex=$(git -C "$main" rev-parse --path-format=absolute --git-common-dir)/info/exclude
+  mkdir -p "$(dirname "$ex")"; touch "$ex"
+  cur=$(awk -v b="$begin" -v e="$end" '$0==b{f=1;next} $0==e{f=0;next} f' "$ex")
+  for p in "$@"; do cur=$(printf '%s\n/%s\n' "$cur" "$p"); done
+  cur=$(printf '%s\n' "$cur" | awk 'NF && !s[$0]++')
+  awk -v b="$begin" -v e="$end" '$0==b{f=1;next} $0==e{f=0;next} !f' "$ex" > "$ex.tmp"
+  { cat "$ex.tmp"; echo "$begin"; printf '%s\n' "$cur"; echo "$end"; } > "$ex"; rm -f "$ex.tmp"
+}
+
 case $cmd in
   new) agent=$2; task=$3; base=${4:-HEAD}
        [[ $agent$task =~ ^[A-Za-z0-9._-]+$ ]] || { echo "bad name" >&2; exit 2; }
        wt="$base_dir/$agent-$task"; mkdir -p "$base_dir"
        git -C "$main" worktree add -b "$agent/$task" "$wt" "$base" >&2
-       each_link | while IFS= read -r p; do [ -e "$wt/$p" ] || { mkdir -p "$(dirname "$wt/$p")"; ln -s "$main/$p" "$wt/$p"; }; done
+       made=()
+       while IFS= read -r p; do
+         [ -n "$p" ] || continue
+         if [ ! -e "$wt/$p" ] && [ ! -L "$wt/$p" ]; then
+           mkdir -p "$(dirname "$wt/$p")"; ln -s "$main/$p" "$wt/$p"; made+=("$p")
+         fi
+       done <<< "$(collab_links "$main")"
+       if [ ${#made[@]} -gt 0 ]; then
+         exclude_links "${made[@]}"
+         echo "linked (and excluded from git): ${made[*]}" >&2
+       fi
        echo "$wt" ;;
   rm)  agent=$2; task=$3; wt="$base_dir/$agent-$task"
-       each_link | while IFS= read -r p; do if [ -L "$wt/$p" ]; then rm "$wt/$p"; fi; done
+       while IFS= read -r p; do
+         [ -n "$p" ] || continue
+         if [ -L "$wt/$p" ]; then
+           # drop an intent-to-add / staged entry for the link (never one that is committed in HEAD)
+           git -C "$wt" cat-file -e "HEAD:$p" 2>/dev/null || git -C "$wt" rm --cached -q --ignore-unmatch -- "$p"
+           rm "$wt/$p"
+         fi
+       done <<< "$(collab_links "$main")"
        git -C "$main" worktree remove "$wt"
        if git -C "$main" branch -d "$agent/$task" >/dev/null 2>&1; then echo "deleted merged branch $agent/$task" >&2
        else echo "kept branch $agent/$task (not merged into HEAD; delete with git branch -D if unwanted)" >&2; fi ;;
   ls)  git -C "$main" worktree list ;;
-  *)   sed -n '2,4p' "$0"; exit 2 ;;
+  *)   sed -n '2,7p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac

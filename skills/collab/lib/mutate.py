@@ -2,11 +2,31 @@
 """collab-mutate backend (see bin/collab-mutate for usage)."""
 import argparse, hashlib, json, os, re, shutil, signal, subprocess, sys, time
 
-CRASH_PAT = re.compile(r"(SyntaxError|IndentationError|ImportError|ModuleNotFoundError|NameError: name"
-                       r"|error collecting|errors? during collection|INTERNALERROR|no tests ran"
-                       r"|error: could not compile|undefined reference|cannot find symbol)", re.I)
-REAL_FAIL = re.compile(r"^(FAILED \S+::|FAIL: |--- FAIL|not ok |\[  FAILED  \] \S)", re.M)
-FAIL_PAT = re.compile(r"^(FAILED |FAIL[: ]|ERROR |not ok |--- FAIL|E +AssertionError|AssertionError)")
+# Verdict order: a recognised test failure -> CAUGHT; else a build/import/tool error -> CRASH;
+# else (command failed for an unrecognised reason) -> UNCLEAR. Never default to CAUGHT.
+# Extend per project with --fail-pattern / --crash-pattern.
+REAL_FAIL = (
+    r"^FAILED \S+::"                          # pytest
+    r"|^FAIL: \S"                              # unittest
+    r"|^ERROR: \S+ \((?!unittest\.loader\._FailedTest)"  # unittest error inside a test
+    r"|^--- FAIL"                               # go test
+    r"|^not ok "                                # TAP
+    r"|^\[  FAILED  \] \S"                     # googletest
+    r"|^test \S+ \.\.\. FAILED"                # cargo test
+    r"|\bFAIL \S+:\d+:"                         # minimal C harnesses: "name  FAIL tests/x.c:98: ..."
+    r"|:\d+:\w+:FAIL\b"                         # Unity
+    r"|^\S.*:\d+: FAILED:$"                      # Catch2
+)
+CRASH = (
+    r"SyntaxError|IndentationError|ImportError|ModuleNotFoundError"
+    r"|error collecting|errors? during collection|INTERNALERROR|no tests ran"
+    r"|^\S+:\d+:(\d+:)? (fatal )?error:"         # gcc / clang
+    r"|\bfatal error:|collect2: error|error: linker command failed|ld: .*undefined"
+    r"|undefined reference|cannot find symbol|error C\d{4}:|^error\[E\d+\]|error TS\d+:"
+    r"|error: could not compile|\[build failed\]|No rule to make target"
+    r"|command not found|Permission denied"
+)
+FAIL_PAT = re.compile(r"^(FAILED |FAIL[: ]|ERROR |not ok |--- FAIL|E +AssertionError|AssertionError)|\bFAIL \S+:\d+:")
 
 
 def parse_spec(path):
@@ -72,10 +92,14 @@ def main():
     ap.add_argument("--timeout", type=float, default=900)
     ap.add_argument("--no-baseline", action="store_true")
     ap.add_argument("--restore", action="store_true")
+    ap.add_argument("--fail-pattern", action="append", default=[], help="extra regex for a real test failure")
+    ap.add_argument("--crash-pattern", action="append", default=[], help="extra regex for a build/tool error")
     ap.add_argument("spec", nargs="?")
     ap.add_argument("cmd", nargs=argparse.REMAINDER)
     a = ap.parse_args()
     wd = a.dir
+    real_fail = re.compile("|".join([REAL_FAIL] + a.fail_pattern), re.M)
+    crash_pat = re.compile("|".join([CRASH] + a.crash_pattern), re.M | re.I)
     bdir = os.path.join(a.tmp, "mutate-backup-" + hashlib.sha1(wd.encode()).hexdigest()[:10])
     manifest = os.path.join(bdir, "manifest.json")
 
@@ -84,7 +108,9 @@ def main():
             return []
         files = json.load(open(manifest))
         for rel, bk in files.items():
-            shutil.copy2(bk, os.path.join(wd, rel))
+            dst = os.path.join(wd, rel)
+            shutil.copyfile(bk, dst)   # content only: keep a fresh mtime so make & co. rebuild it
+            os.utime(dst, None)
         shutil.rmtree(bdir)
         return list(files)
 
@@ -146,6 +172,7 @@ def main():
             for rel, txt in texts.items():
                 with open(os.path.join(wd, rel), "w", encoding="utf-8") as f:
                     f.write(txt)
+                os.utime(os.path.join(wd, rel), None)
             rc, out, t = run(cmd, wd, a.timeout)
         finally:
             restore()
@@ -153,13 +180,19 @@ def main():
             verdict = "TIMEOUT"
         elif rc == 0:
             verdict = "MISSED"
-        elif CRASH_PAT.search(out) and not REAL_FAIL.search(out):
+        elif real_fail.search(out):
+            verdict = "CAUGHT"
+        elif crash_pat.search(out):
             verdict = "CRASH"
         else:
-            verdict = "CAUGHT"
-        detail = first_failure(out) if verdict in ("CAUGHT", "TIMEOUT") else ""
-        if verdict == "CRASH":
-            detail = next((l.strip()[:120] for l in out.splitlines() if CRASH_PAT.search(l)), "")
+            verdict = "UNCLEAR"
+        detail = ""
+        if verdict == "CAUGHT":
+            detail = next((l.strip()[:120] for l in out.splitlines() if real_fail.search(l)), "")
+        elif verdict == "CRASH":
+            detail = next((l.strip()[:120] for l in out.splitlines() if crash_pat.search(l)), "")
+        elif verdict in ("UNCLEAR", "TIMEOUT"):
+            detail = f"rc={rc} " + first_failure(out)
         results.append((m, verdict, detail))
         print(f"{verdict:<10} {m['id']:<6} {m['label']}  ({t:.0f}s) {detail}", flush=True)
 

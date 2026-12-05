@@ -1,11 +1,16 @@
 #!/usr/bin/env bash
-# collab-mutate [-C dir] [--only M1,M3] [--timeout SEC] [--no-baseline] SPEC -- test command...
+# collab-mutate [-C dir] [--only M1,M3] [--timeout SEC] [--no-baseline]
+#               [--fail-pattern RE] [--crash-pattern RE] SPEC -- test command...
 # collab-mutate --restore [-C dir]          # put files back after a killed run
 #
 # Runs Claude's own spec mutations against a worktree: for each mutation in SPEC, apply exact text
-# replacements, run the test command, restore the files, report CAUGHT / MISSED / CRASH / TIMEOUT.
-# CRASH = the command failed without a test failure (import/syntax/collection error) — the mutation
-# was "caught" for the wrong reason; fix the mutation. Exit 0 only if every mutation is CAUGHT.
+# replacements, run the test command, restore the files. Verdicts:
+#   CAUGHT  a recognised test failure (pytest, unittest, go, TAP, gtest, cargo, Unity, Catch2, "FAIL f.c:N:")
+#   MISSED  the command passed            CRASH  build/import/compile/tool error, no test failure:
+#   UNCLEAR failed, reason not recognised        caught for the wrong reason - fix the mutation
+#   TIMEOUT / SPEC-ERROR ('old' text not found exactly once)
+# Unknown test output format? add --fail-pattern 'regex' (repeatable). Exit 0 only if all CAUGHT.
+# Restored files get a fresh mtime, so make/ninja rebuild them (no stale mutant objects).
 # SPEC format (each `old` must occur exactly once in the file at that point):
 #   ## M1 registry drops builtins when an external solver registers first
 #   file: src/pkg/registry.py
@@ -23,7 +28,7 @@ dir=$(pwd -P); args=()
 while [ $# -gt 0 ]; do
   case $1 in
     -C) dir=$(cd "$2" && pwd -P); shift 2 ;;
-    -h|--help) sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     --) args+=("$@"); break ;;
     *) args+=("$1"); shift ;;
   esac

@@ -17,7 +17,9 @@ If a helper CLI is missing or refuses to start, tell the user instead of improvi
 - `collab-worktree new <agent> <task> [base]` → prints `../<repo>-wt/<agent>-<task>` on branch
   `<agent>/<task>` (`base` = e.g. the previous round's branch); `rm` removes it and deletes the branch
   if merged; `ls`. Untracked build inputs (venvs, vendored SDKs, generated sources) go in
-  `.collab/worktree-links.txt` and are symlinked in.
+  `.collab/worktree-links.txt`: symlinked in and listed in the repo's `info/exclude`, so they never
+  show up in `git status` / `git add -A`. Still commit worktree changes by naming files, and never
+  commit a symlink to the main checkout (`collab-status` warns if one is staged).
 - `ask-codex read|review|write <task> [-C dir] [--base REF] < prompt` → prints `<temp>/collab/out/<task>.codex.md`
 - `ask-agy   read|review|write <task> [-C dir] [--base REF] < prompt` → prints `<temp>/collab/out/<task>.agy.md`
   - `review` builds the prompt from `git diff REF` (stdin = optional notes). New untracked files are
@@ -26,9 +28,11 @@ If a helper CLI is missing or refuses to start, tell the user instead of improvi
 - `collab-status` — running / finished helper runs (elapsed, last log line, answer path), worktrees
   with uncommitted changes, open TASKS.md rows.
 - `collab-mutate [-C wt] [--only M1,M3] SPEC -- <test cmd>` — Claude's own mutation check (format:
-  `collab-mutate --help`): baseline must pass, then each mutation → CAUGHT / MISSED / CRASH (failed for
-  the wrong reason: import/syntax error) / SPEC-ERROR; files are always restored
-  (`collab-mutate --restore -C wt` after a killed run).
+  `collab-mutate --help`): baseline must pass, then each mutation → CAUGHT (recognised test failure) /
+  MISSED / CRASH (compile/import/tool error — caught for the wrong reason, fix the mutation) / UNCLEAR
+  (failed, reason not recognised — check the log; add `--fail-pattern` for the project's test output)
+  / SPEC-ERROR. Only CAUGHT counts. Files are always restored with a fresh mtime, so make & co.
+  rebuild them (`collab-mutate --restore -C wt` after a killed run).
 - Temp: `<temp>` = `$COLLAB_TMP_ROOT/<project>` (default `~/.cache/agent-collab/<project>`) with
   `collab/out`, `collab/logs`, `collab/runs`, `tmp`. Helpers get `$TMPDIR` and `$COLLAB_TMP_DIR` =
   `<temp>/tmp`. Put **prompts, mutation specs and Claude's own scratch in `<temp>/tmp`**, not in the

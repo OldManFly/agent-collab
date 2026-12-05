@@ -23,6 +23,18 @@ collab_paths() {
 }
 
 
+# --- worktree links ------------------------------------------------------------------------------
+# collab_links <main checkout>  -> paths from .collab/worktree-links.txt (comments/blank lines dropped)
+collab_links() {
+  local f="$1/.collab/worktree-links.txt" p
+  [ -f "$f" ] || return 0
+  while IFS= read -r p || [ -n "$p" ]; do
+    p=${p%%#*}; p=$(printf '%s' "$p" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//; s#/*$##')
+    [ -n "$p" ] && printf '%s\n' "$p"
+  done < "$f"
+  return 0
+}
+
 # --- run records (read by collab-status) -------------------------------------------------------
 # collab_run_begin <agent> <task> <mode> <dir> <log> <out>; then: trap 'collab_run_end $?' EXIT
 collab_run_begin() {
@@ -40,7 +52,18 @@ collab_run_end() { [ -z "${COLLAB_RUN:-}" ] || printf 'end=%s\nrc=%s\n' "$(date 
 collab_review_prompt() {
   local task=$1 dir=$2 base=$3 notes=${4:-} untracked stat listed=""
   git -C "$dir" rev-parse --verify -q "$base" >/dev/null || { echo "collab: bad --base $base" >&2; return 2; }
+  # never the worktree-link symlinks (or any symlink): marking them would let them be committed
+  # and makes `git worktree remove` fail after collab-worktree rm deletes them
+  local links f keep=""
+  links=$(collab_links "$COLLAB_PROJ")
   untracked=$(git -C "$dir" ls-files --others --exclude-standard -- . ':(exclude)collab/out' ':(exclude)collab/logs')
+  while IFS= read -r f; do
+    [ -n "$f" ] || continue
+    [ -L "$dir/$f" ] && continue
+    printf '%s\n' "$links" | grep -qxF -- "${f%/}" && continue
+    keep="$keep$f"$'\n'
+  done <<< "$untracked"
+  untracked=${keep%$'\n'}
   if [ -n "$untracked" ]; then
     if [ "$(git -C "$dir" rev-parse --absolute-git-dir)" != "$(git -C "$dir" rev-parse --path-format=absolute --git-common-dir)" ]; then
       printf '%s\n' "$untracked" | (cd "$dir" && tr '\n' '\0' | xargs -0 git add -N --)

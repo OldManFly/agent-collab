@@ -94,6 +94,10 @@ Tested on macOS (claude 2.1.332, codex-cli 0.172.0, agy 1.5.20) and used on Linu
 cross-review → merge loop (`ask-codex write/read`, `ask-agy read/review`). New in 0.2 and tested only in
 a scratch repo so far: `ask-codex review`, `collab-status`, `collab-mutate`.
 
+## Tests
+
+`tests/run.sh` — regression tests for the tools (needs git, python3, cc, make; no codex/agy).
+
 ## License
 
 [MIT](LICENSE)

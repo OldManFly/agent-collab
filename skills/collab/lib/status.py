@@ -73,6 +73,12 @@ try:
         br = subprocess.run(["git", "-C", wt, "branch", "--show-current"], capture_output=True, text=True).stdout.strip()
         n = len([l for l in st.splitlines() if l.strip()])
         print(f"  {wt}  [{br}]  {n} changed file(s)")
+        added = subprocess.run(["git", "-C", wt, "diff", "HEAD", "--name-only", "--diff-filter=A"],
+                               capture_output=True, text=True).stdout.split("\n")
+        links = [a for a in added if a and os.path.islink(os.path.join(wt, a))]
+        if links:
+            print(f"    WARNING: symlink(s) added to the index, would be committed: {', '.join(links[:5])}"
+                  f" — git rm --cached them (worktree links must never be committed)")
     if len(wts) <= 1:
         print("  (main checkout only)")
 except OSError:
